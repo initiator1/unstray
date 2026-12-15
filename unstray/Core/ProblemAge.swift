@@ -46,9 +46,24 @@ enum ProblemAge {
     /// The two findings whose words age. WindowScan remains the only place that
     /// turns this wording into a Finding and attaches an action.
     static func wording(appName: String, kind: Kind,
-                        age: TimeInterval) -> Wording {
+                        age: TimeInterval, canRecheck: Bool = true) -> Wording {
         switch kind {
         case .notResponding:
+            let quitSteps = """
+            Choose Force Quit from the Apple menu or press Option-Command-Esc. \
+            Select \(appName), then click Force Quit.
+            """
+            if !canRecheck {
+                return Wording(
+                    headline: "\(appName) stopped answering earlier.",
+                    explanation: """
+                    Unstray needs Accessibility access to check again. \
+                    If it still won’t respond, you can force it to quit. You may lose unsaved changes.
+
+                    \(quitSteps)
+                    """
+                )
+            }
             if isPlain(kind: kind, age: age) {
                 let age = inWords(age)
                 return Wording(
@@ -58,8 +73,7 @@ enum ProblemAge {
                     You can force it to quit and reopen it, though you may lose anything \
                     you had not saved.
 
-                    Press Command-Option-Escape to open the Force Quit window, pick \
-                    \(appName), and press Force Quit. The button below opens the same window.
+                    \(quitSteps)
                     """
                 )
             }
@@ -72,8 +86,7 @@ enum ProblemAge {
                 It may come back on its own. If it does not, you can force it to quit \
                 and reopen it, though you may lose anything you had not saved.
 
-                Press Command-Option-Escape to open the Force Quit window, pick \
-                \(appName), and press Force Quit. The button below opens the same window.
+                \(quitSteps)
                 """
             )
 

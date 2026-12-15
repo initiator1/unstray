@@ -11,33 +11,36 @@ enum Lifecycle {
         SMAppService.mainApp.status == .enabled
     }
 
-    @discardableResult
-    static func setLaunchAtLogin(_ on: Bool) -> Bool {
-        do {
-            if on {
-                if SMAppService.mainApp.status != .enabled {
-                    try SMAppService.mainApp.register()
-                }
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-            return true
-        } catch {
-            RepairLog.write(event: "launch_at_login_failed",
-                            detail: ["wanted": on, "error": "\(error)"])
-            return false
-        }
-    }
-
-    /// Turns itself on the first time only. If the person later switches it off,
-    /// that decision sticks — an app that keeps re-enabling itself is spyware
-    /// behaviour, however well meant.
-    static func enableLaunchAtLoginOnce() {
+    /// Make one request per profile. Keep the same key on upgrades so a
+    /// person who disabled login never gets registered again.
+    static func enableLaunchAtLoginOnce(
+        defaults: UserDefaults = .standard,
+        status: () -> SMAppService.Status = { SMAppService.mainApp.status },
+        register: () throws -> Void = { try SMAppService.mainApp.register() },
+        log: (String, [String: Any]) -> Void = RepairLog.write
+    ) {
         let key = "us.didOfferLaunchAtLogin"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        setLaunchAtLogin(true)
-        RepairLog.write(event: "launch_at_login_enabled")
+        guard !defaults.bool(forKey: key) else { return }
+        defaults.set(true, forKey: key)
+
+        do {
+            let initial = status()
+            if initial != .enabled && initial != .requiresApproval {
+                try register()
+            }
+            // Registration can return normally while macOS awaits approval.
+            let actual = status()
+            switch actual {
+            case .enabled:
+                log("launch_at_login_enabled", [:])
+            case .requiresApproval:
+                log("launch_at_login_requires_approval", [:])
+            default:
+                log("launch_at_login_failed", ["wanted": true, "status": actual.rawValue])
+            }
+        } catch {
+            log("launch_at_login_failed", ["wanted": true, "error": "\(error)"])
+        }
     }
 
     // MARK: - Noticing a macOS update

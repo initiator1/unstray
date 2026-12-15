@@ -1,4 +1,5 @@
 import Cocoa
+import ServiceManagement
 
 /// Tests for the pure logic — the parts that decide whether the app is right or
 /// wrong about your Mac. No UI, no permissions, no real windows: these run
@@ -22,6 +23,47 @@ func check(_ name: String, _ condition: Bool, _ detail: String = "") {
         print("  FAIL \(name)\(detail.isEmpty ? "" : " — \(detail)")")
     }
 }
+
+// Run the first-launch path without registering the test process or writing a repair log.
+func testLoginRegistration() {
+    let suite = "unstray.tests.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func exercise(_ before: SMAppService.Status, _ after: SMAppService.Status,
+                  fails: Bool = false, upgrading: Bool = false) -> ([String], Int) {
+        defaults.set(upgrading, forKey: "us.didOfferLaunchAtLogin")
+        var state = before
+        var requests = 0
+        var events: [String] = []
+        for _ in 0..<2 {
+            Lifecycle.enableLaunchAtLoginOnce(defaults: defaults, status: { state }, register: {
+                requests += 1
+                if fails { throw CocoaError(.userCancelled) }
+                state = after
+            }, log: { event, _ in events.append(event) })
+        }
+        return (events, requests)
+    }
+    check("confirmed login logs success once", exercise(.notRegistered, .enabled) == (["launch_at_login_enabled"], 1))
+    check("pending approval is not success", exercise(.notRegistered, .requiresApproval) == (["launch_at_login_requires_approval"], 1))
+    check("existing approval request is left alone", exercise(.requiresApproval, .enabled) == (["launch_at_login_requires_approval"], 0))
+    check("registration failure logs only failure", exercise(.notRegistered, .enabled, fails: true) == (["launch_at_login_failed"], 1))
+    check("unconfirmed login is not success", exercise(.notRegistered, .notRegistered) == (["launch_at_login_failed"], 1))
+    check("upgrade respects disabled login", exercise(.notRegistered, .enabled, upgrading: true) == ([], 0))
+    check("upgrade preserves enabled login", exercise(.enabled, .enabled, upgrading: true) == ([], 0))
+}
+
+testLoginRegistration()
+
+let usableDesk = CGRect(x: 0, y: 31, width: 3840, height: 1169)
+let fullHeight = CGSize(width: 1710, height: 1169)
+check("a full-height Claude window stays entirely visible",
+      ScreenSpace.placeInside(fullHeight, screen: usableDesk) == CGPoint(x: 1065, y: 31))
+check("a close fit needs no fixed margin",
+      ScreenSpace.placeInside(CGSize(width: 3820, height: 1159), screen: usableDesk) == CGPoint(x: 10, y: 36))
+check("oversized windows keep their top left on a secondary display",
+      ScreenSpace.placeInside(fullHeight, screen: CGRect(x: -1280, y: -240, width: 1280, height: 720))
+      == CGPoint(x: -1280, y: -240))
 
 // MARK: - Does a window touch any screen?
 //
@@ -444,6 +486,18 @@ func testProblemAge() {
     check("an old frozen explanation starts with its age",
           firstSentence(frozenOld.explanation)
               == "Notes stopped answering about 1 hour ago and has not come back.")
+
+    let frozenWithoutPermission = ProblemAge.wording(
+        appName: "Notes", kind: .notResponding, age: 10, canRecheck: false
+    )
+    check("a freeze we cannot recheck is described as historical",
+          frozenWithoutPermission.headline == "Notes stopped answering earlier.")
+    check("the earlier freeze explains the missing permission and unsaved work",
+          frozenWithoutPermission.explanation.hasPrefix(
+              "Unstray needs Accessibility access to check again. If it still won’t respond, you can force it to quit. You may lose unsaved changes."
+          ))
+    check("an earlier freeze still offers manual recovery",
+          frozenWithoutPermission.explanation.contains("Choose Force Quit from the Apple menu"))
 
     let emptyFresh = ProblemAge.wording(appName: "Notes",
                                          kind: .nothingToShow,

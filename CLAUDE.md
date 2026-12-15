@@ -17,15 +17,24 @@ open build/unstray.app
 
 ```bash
 ./run-tests.sh              # core logic tests, ~1 second
-./build.sh --notarize       # release build; needs the `unstray` keychain profile
+./build.sh --universal      # both Mac architectures; no Apple submission
 ```
 
-**Releasing:** `./tag-release.sh` runs the checks and creates the tag. It does
-local work only — it never pushes and never publishes, and it prints the
-remaining steps in order. Bump `CFBundleShortVersionString` and `CFBundleVersion`
-in `build.sh` first, and **date the changelog heading** — `## 0.2 — unreleased`
-becomes `## 0.2 — YYYY-MM-DD`. That heading stayed "unreleased" for three weeks after
-v0.1 shipped, so a later entry landed inside a version that was already out.
+**Releasing:** Before private notarization, run
+`./tag-release.sh --check-signed CANDIDATE_ZIP SIGNING_RECEIPT`.
+Use the receipt saved at signing. Its `Source` and `SHA-256` lines record the
+full commit and ZIP checksum together. The check verifies the receipt's ZIP
+checksum, the current build inputs, and both distribution signatures.
+After approval, submit the saved ZIP with `xcrun notarytool submit "$submission_zip"
+--keychain-profile unstray --wait`. `./build.sh --notarize` creates a fresh
+build and ZIP. Use that command only for separate builds.
+After notarization, run `./tag-release.sh --check APPROVED_ZIP SHA256 CANDIDATE_COMMIT`
+with the ZIP, checksum, and source commit from the approval record. The check
+compares the app build inputs and verifies the extracted app's version,
+signature, Apple ticket, and Gatekeeper assessment. To make the local tag at
+release, run the same command without `--check` from clean `main`. Use the
+release date in the changelog heading. Keep the approved ZIP for upload. The
+script prints the publication steps and requires no upload or rebuild.
 The README deliberately says "Download unstray" with no number; do not put one
 back, because it points at `releases/latest` and would be wrong between the bump
 and the upload.
@@ -40,11 +49,14 @@ published GitHub release converts the release to a draft, and `v0.1` has a live
 asset with real downloads. It stops mattering the moment `v0.2` is tagged
 correctly.
 
-Notarize BEFORE zipping, and verify the ticket survives the zip
-round-trip. `build/` is disposable — anything that rebuilds it (a fresh-clone
-test, a plain `./build.sh`) drops the stapled ticket, and v0.1 was briefly
-published un-notarized for exactly that reason. Always `xcrun stapler validate`
-the extracted zip before uploading.
+After Apple accepts the submission ZIP, staple the original app. Then make the
+distribution ZIP from that app. Keep it outside the disposable `build/` folder.
+Use the release check to verify the ticket survives extraction.
+
+Check the compiled minimum OS with `xcrun vtool -show-build` for both Mach-O
+slices. `LSMinimumSystemVersion` alone cannot make a binary run on macOS 14.
+Make the submission ZIP from the reviewed Developer ID build. Retain the exact
+app for stapling and packaging after approval. Rebuilding creates a new candidate.
 
 No Xcode project — `swiftc` straight to a bundle. A menu-bar app does not need
 more, and the repo stays readable. **New source files must be added to
@@ -68,7 +80,6 @@ unstray/Core/
   WindowOcclusion.swift  Detects a frontmost app fully covered by another window.
   WindowScan.swift       Finds windows beyond or mostly past a screen edge.
   WindowRescue.swift     Moves them back. AX + the Carbon shim.
-  ForceQuitWindow.swift  Opens Force Quit through System Events, with a fallback.
   LegacyActivation.{h,c} C shim for SetFrontProcessWithOptions.
   WindowlessByDesign.swift  Apps started with --headless. Never accuse these.
   RepairLog.swift        JSONL to ~/.unstray/events.jsonl (local only).
@@ -261,10 +272,9 @@ All three silently flip during macOS updates. That is the recurring job.
 - **`recheck()` is the only producer of the verdict.** Anything that notices a
   problem records it and asks `recheck()` to decide what to show. It never writes
   the verdict itself. Two authors of one verdict caused three separate bugs.
-- **`CGEvent` cannot open the Force Quit window.** Measured 2026-08-22 with
-  flags, explicit modifier events, HID and session sources, and both event taps.
-  `System Events` can send Option-Command-Escape through `NSAppleScript`, which
-  needs Automation permission. Keep Activity Monitor as the fallback.
+- **Leave the decision to force quit to the user.** The frozen-app panel shows
+  the Apple menu route. Its button opens Activity Monitor. Keep the recovery
+  path free of scripted keystrokes and leave document creation to the target app.
 - **`OpenProblems.Seen.seenAt` means first sighting.** The watcher records an
   ongoing problem more than once. Resetting this date on each record keeps its
   wording fresh forever and makes the measured duration false. Only a changed

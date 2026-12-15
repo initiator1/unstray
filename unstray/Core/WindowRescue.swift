@@ -36,6 +36,7 @@ enum WindowRescue {
     /// Returns true if we believe it worked.
     @discardableResult
     static func bringToFront(pid: pid_t) -> Bool {
+        guard hasPermission else { return false }
         // Primary: the deprecated Carbon path, reached through a small C shim
         // because Swift refuses to import pre-10.9 symbols. Restores every
         // window, and works from a background app where the modern call
@@ -129,18 +130,6 @@ enum WindowRescue {
             win, kAXMinimizedAttribute as CFString, false as CFTypeRef) == .success
     }
 
-    /// Places a rectangle fully inside a screen, nudging it in from the edges so
-    /// the title bar is always grabbable.
-    private static func placeInside(_ size: CGSize, screen: CGRect) -> CGPoint {
-        let inset: CGFloat = 40
-        let x = screen.midX - size.width / 2
-        let y = screen.midY - size.height / 2
-        return CGPoint(
-            x: min(max(x, screen.minX + inset), max(screen.maxX - size.width - inset, screen.minX + inset)),
-            y: min(max(y, screen.minY + inset), max(screen.maxY - size.height - inset, screen.minY + inset))
-        )
-    }
-
     // MARK: - The two things this can do
 
     /// Pulls specific unreachable things back onto the screen you are using.
@@ -176,7 +165,7 @@ enum WindowRescue {
                 let destination: CGPoint
                 switch report.verdict {
                 case .lostOffEveryScreen where reasons.contains(.strandedOffEveryScreen):
-                    destination = placeInside(f.size, screen: target)
+                    destination = ScreenSpace.placeInside(f.size, screen: target)
 
                 case .pushedPastTheEdge where reasons.contains(.pushedPastTheEdge):
                     destination = ScreenSpace.slideIntoView(
@@ -259,7 +248,7 @@ enum WindowRescue {
                                          scope: .oneChosenApp)
             switch report.verdict {
             case .lostOffEveryScreen:
-                if move(win, to: placeInside(f.size, screen: target)) { didSomething = true }
+                if move(win, to: ScreenSpace.placeInside(f.size, screen: target)) { didSomething = true }
 
             case .pushedPastTheEdge:
                 let destination = ScreenSpace.slideIntoView(
@@ -284,11 +273,14 @@ enum WindowRescue {
         let target = WindowScan.screenUnderCursor()
         guard !target.isNull else { return false }
 
-        for win in reachableWindows(pid: pid) {
+        let windows = axWindows(pid)
+        // Activation can clear the cover. Never move a window on stale evidence.
+        guard hasPermission, WindowOcclusion.coveredWindow(pid: pid) != nil else { return false }
+        for win in windows {
             guard let originalFrame = frame(of: win),
                   originalFrame.width >= 120, originalFrame.height >= 120 else { continue }
             if isMinimized(win) { unminimize(win) }
-            let destination = placeInside(originalFrame.size, screen: target)
+            let destination = ScreenSpace.placeInside(originalFrame.size, screen: target)
             if abs(originalFrame.minX - destination.x) < 2,
                abs(originalFrame.minY - destination.y) < 2 {
                 AXUIElementPerformAction(win, kAXRaiseAction as CFString)

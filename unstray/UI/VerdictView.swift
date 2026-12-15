@@ -35,7 +35,7 @@ struct VerdictView: View {
 
     @ViewBuilder
     private var panelContent: some View {
-        if showingAppChoices {
+        if canChooseApp && showingAppChoices {
             AppChoicePanel(apps: selectableApps) { pid in
                 showingAppChoices = false
                 onChooseApp(pid)
@@ -123,6 +123,9 @@ struct VerdictView: View {
         }
         .frame(width: D.panelWidth)
         .background(D.bg)
+        .onChange(of: canChooseApp) { _, permitted in
+            if !permitted { showingAppChoices = false }
+        }
         .onDisappear { showingAppChoices = false }
     }
 

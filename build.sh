@@ -3,33 +3,33 @@
 # enough for a menu-bar app and keeps the repo readable.
 set -e
 APP="build/unstray.app"
+MINIMUM_MACOS=14.0
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleName</key><string>unstray</string>
   <key>CFBundleDisplayName</key><string>unstray</string>
   <key>CFBundleIdentifier</key><string>llc.initiator.unstray</string>
-  <key>CFBundleVersion</key><string>6</string>
+  <key>CFBundleVersion</key><string>11</string>
   <key>CFBundleShortVersionString</key><string>0.3</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>unstray</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MINIMUM_MACOS</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleIconFile</key><string>unstray</string>
-  <key>NSHumanReadableCopyright</key><string>Personal utility</string>
-  <!-- Required for both System Events scripts. Without this key macOS silently
-       blocks NSAppleScript and may terminate the app outright. -->
-  <key>NSAppleEventsUsageDescription</key><string>unstray asks an app to open a window when you click it and nothing appears, and opens the Force Quit window when an app has stopped answering.</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 INITIATOR LLC</string>
+  <key>NSAppleEventsUsageDescription</key><string>Unstray asks an app to show a window when none appears.</string>
 </dict></plist>
 PLIST
 
 echo "#import \"LegacyActivation.h\"" > build/bridge.h
 
-swiftc -O \
-  -o "$APP/Contents/MacOS/unstray" \
+build_binary() {
+swiftc -O -target "$1-apple-macos$MINIMUM_MACOS" \
+  -o "$2" \
   -import-objc-header build/bridge.h \
   -I unstray/Core \
   -framework Cocoa -framework SwiftUI -framework Carbon -framework ApplicationServices \
@@ -43,7 +43,6 @@ swiftc -O \
   unstray/Core/WindowScan.swift \
   unstray/Core/WindowRescue.swift \
   unstray/Core/RepairLog.swift \
-  unstray/Core/ForceQuitWindow.swift \
   unstray/Core/Lifecycle.swift \
   unstray/Core/ActivityWatch.swift \
   unstray/Core/PanelPlacement.swift \
@@ -58,6 +57,15 @@ swiftc -O \
   unstray/UI/PermissionPanel.swift \
   unstray/UI/VerdictView.swift \
   unstray/App.swift
+}
+
+if [ "${1:-}" = "--universal" ] || [ "${1:-}" = "--notarize" ]; then
+  build_binary arm64 build/unstray.arm64
+  build_binary x86_64 build/unstray.x86_64
+  lipo -create build/unstray.arm64 build/unstray.x86_64 -output "$APP/Contents/MacOS/unstray"
+else
+  build_binary "$(uname -m)" "$APP/Contents/MacOS/unstray"
+fi
 
 # App icon (generated with gpt-image-2 via Codex's native image_gen).
 #
@@ -85,6 +93,7 @@ if [ ! -f "$FONT" ]; then
   exit 1
 fi
 cp "$FONT" "$APP/Contents/Resources/"
+cp LICENSE assets/OFL-Outfit.txt "$APP/Contents/Resources/"
 /usr/libexec/PlistBuddy -c "Add :ATSApplicationFontsPath string ." "$APP/Contents/Info.plist"
 
 # Sign with a stable identity, not ad-hoc.

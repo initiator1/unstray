@@ -1,7 +1,15 @@
 # Changelog
 
-## 0.3 — unreleased
+## 0.3 — 2026-12-15
 
+- Choosing an app keeps a reachable window in place. A full-height window
+  fits on screen after recovery.
+- The local log distinguishes login approval requests from confirmed startup registration.
+
+- Turning off Accessibility stops pending window recovery. If Unstray
+  already saw a frozen app, it keeps the manual Force Quit instructions.
+- If the app you choose stays frozen, Unstray shows how to Force Quit
+  and gives you a button to open Activity Monitor.
 - **The panel no longer opens by itself to say nothing is wrong.** It opens
   only when its own fresh check still sees the problem. Apps started by a
   launcher script, such as a Scrcpy.app wrapper, no longer look empty, and an
@@ -15,16 +23,18 @@
   can still reach. If an automatic warning becomes stale, it clears itself.
   It tells you if the repair does not hold.
 - **You can name an app that will not appear.** Choose it from "Missing an app?"
-  in the panel. unstray tries to bring one window to the center of your screen
-  and tells you what it could confirm. This also covers repeated clicks that
+  in the panel. Unstray tries to bring it forward and checks whether
+  the window is still covered before moving it. This also covers repeated clicks that
   cause no new app switch.
 - **A lasting app problem now tells you how long it has been there.** The first
   message still describes what just happened. If the problem stays, the words
   change with the clock instead of leaving an old moment on screen. And if the
   app comes back on its own, unstray notices within half a minute instead of
   waiting for you to open the panel again.
-- **The frozen-app button now opens the Force Quit window.** If macOS blocks
-  that request, unstray opens Activity Monitor so the button still helps.
+- **The frozen-app panel shows the Force Quit steps.** Its button opens
+  Activity Monitor. Unstray leaves the decision to close the app to you.
+- The first permission screen explains automatic window recovery.
+- When a window is missing, Unstray asks the app to reopen it.
 
 ## 0.2 — 2026-08-22
 

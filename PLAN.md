@@ -53,8 +53,10 @@ failure the app exists to correct.
 
 `recheck()` is the single verdict producer. The panel pulls fresh settings and
 window scans. `EmptyAppWatch` pushes observations into `OpenProblems`, which
-re-validates them during the same recheck. A missing permission keeps the last
-honest observation. It never becomes an all-clear that the app did not earn.
+re-validates them during the same recheck. Without Accessibility permission,
+the panel shows settings findings and any previously confirmed freeze. A
+freeze is identified as historical. The app stops window repairs, and an
+automatic covered-window warning closes when there is nothing else to show.
 
 The panel's "Missing an app?" button opens an app list inside the same panel.
 That list selects a running regular app by process ID. It avoids a separate

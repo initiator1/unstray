@@ -24,10 +24,12 @@ enum WindowScan {
     /// and cannot outlive the window they describe.
     static func unusable(appName: String,
                          kind: Usability.Problem.Kind,
-                         since: Date) -> Finding {
+                         since: Date,
+                         canRecheck: Bool = true) -> Finding {
         let age = max(0, Date().timeIntervalSince(since))
         switch kind {
-        case .notResponding:  return appNotResponding(appName: appName, age: age)
+        case .notResponding:
+            return appNotResponding(appName: appName, age: age, canRecheck: canRecheck)
         case .hidden,
              .nothingToShow:  return appShowsNothing(appName: appName,
                                                       kind: kind,
@@ -39,22 +41,26 @@ enum WindowScan {
 
     /// The app has stopped answering. Nothing outside it can fix that, so this
     /// exists purely so nobody is left clicking a dead picture in the bar.
-    static func appNotResponding(appName: String, age: TimeInterval) -> Finding {
+    static func appNotResponding(appName: String, age: TimeInterval,
+                                 canRecheck: Bool = true) -> Finding {
         let wording = ProblemAge.wording(appName: appName,
                                          kind: .notResponding,
-                                         age: age)
+                                         age: age,
+                                         canRecheck: canRecheck)
         return Finding(
             id: "not-responding",
             kind: .appNotResponding,
             severity: .nowBroken,
             headline: wording.headline,
             explanation: wording.explanation,
-            actionLabel: "Open the Force Quit window",
+            actionLabel: "Open Activity Monitor",
             costWarning: nil,
-            technicalNote: "AX request timed out (kAXErrorCannotComplete) at 0.5s while app was frontmost.",
+            technicalNote: "AX request timed out (kAXErrorCannotComplete) at 0.5s.",
             repair: {
-                _ = ForceQuitWindow.open()
-                return .handedToThePerson
+                let monitor = URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app")
+                let opened = NSWorkspace.shared.open(monitor)
+                RepairLog.write(event: "activity_monitor", detail: ["opened": opened])
+                return opened ? .handedToThePerson : .failed
             }
         )
     }

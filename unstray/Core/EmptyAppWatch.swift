@@ -32,6 +32,7 @@ final class EmptyAppWatch {
     /// Some repairs return before the app has carried out what they requested.
     /// The watcher and the button path must allow the same short settle time.
     static let repairSettleDelay: TimeInterval = 1.0
+    static let raiseSettleDelay: TimeInterval = 0.35
 
     /// The live process behind the app in front. See Usability.liveProcess.
     static var frontPID: pid_t? {
@@ -120,8 +121,8 @@ final class EmptyAppWatch {
     private func checkAndRepair(_ app: NSRunningApplication) {
         // Only worry about the app that is actually in front. If the person has
         // moved on, the moment has passed.
-        guard EmptyAppWatch.frontPID
-                == app.processIdentifier else { return }
+        guard WindowRescue.hasPermission,
+              EmptyAppWatch.frontPID == app.processIdentifier else { return }
         guard let problem = Usability.problem(for: app) else {
             repairCoveredWindowIfNeeded(app)
             return
@@ -135,6 +136,7 @@ final class EmptyAppWatch {
         case .hidden:
             // You pressed Cmd-H, or something did. Clicking the app is a request
             // to see it, so simply unhide it and say nothing.
+            guard WindowRescue.hasPermission else { return }
             app.unhide()
             WindowRescue.bringToFront(pid: app.processIdentifier)
             confirm(app, name: name, problem: problem)
@@ -174,7 +176,10 @@ final class EmptyAppWatch {
     }
 
     private func checkFrontmostCoverage() {
-        guard WindowRescue.hasPermission else { return }
+        guard WindowRescue.hasPermission else {
+            endCoveredEpisode()
+            return
+        }
         let frontmost = NSWorkspace.shared.frontmostApplication
             .flatMap(Usability.liveProcess(for:))
         if let pid = coveredEpisodePID,
@@ -215,8 +220,8 @@ final class EmptyAppWatch {
         // Raising keeps the person's chosen placement if macOS honors it.
         // Center only when the window is still fully covered after that try.
         WindowRescue.bringToFront(pid: pid)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, !app.isTerminated,
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.raiseSettleDelay) { [weak self] in
+            guard WindowRescue.hasPermission, let self, !app.isTerminated,
                   EmptyAppWatch.frontPID == pid
             else { return }
             guard WindowOcclusion.coveredWindow(pid: pid) != nil else {
@@ -232,7 +237,7 @@ final class EmptyAppWatch {
                                       checksLeft: Int) {
         let pid = app.processIdentifier
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, !app.isTerminated,
+            guard WindowRescue.hasPermission, let self, !app.isTerminated,
                   EmptyAppWatch.frontPID == pid
             else { return }
             if WindowOcclusion.coveredWindow(pid: pid) == nil {
@@ -261,7 +266,7 @@ final class EmptyAppWatch {
     private func watchForWindow(_ app: NSRunningApplication, name: String,
                                 looksSoFar: Int = 0, askedAt: Date? = nil) {
         DispatchQueue.main.asyncAfter(deadline: .now() + EmptyAppPatience.lookAgainEvery) { [weak self] in
-            guard let self else { return }
+            guard WindowRescue.hasPermission, let self else { return }
 
             let decision = EmptyAppPatience.step(
                 terminated: app.isTerminated,
@@ -286,14 +291,7 @@ final class EmptyAppWatch {
                                     looksSoFar: looksSoFar + 1, askedAt: askedAt)
 
             case .askForAWindow:
-                // Ask the way the Dock is supposed to, then fall back to asking
-                // for a blank document, which works on apps that swallow the
-                // reopen event.
-                var asked = AppReopen.ask(app)
-                if self.showsNothing(app) {
-                    asked = AppReopen.askForNewDocument(app) || asked
-                }
-                _ = asked
+                AppReopen.ask(app)
                 self.watchForWindow(app, name: name,
                                     looksSoFar: looksSoFar + 1, askedAt: Date())
 
@@ -311,7 +309,7 @@ final class EmptyAppWatch {
     private func watchForRecovery(_ app: NSRunningApplication, name: String,
                                   checksLeft: Int = 5) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self else { return }
+            guard WindowRescue.hasPermission, let self else { return }
 
             // It quit, or it came back. Either way there is nothing to say.
             guard !app.isTerminated else {
@@ -345,7 +343,7 @@ final class EmptyAppWatch {
         DispatchQueue.main.asyncAfter(
             deadline: .now() + Self.repairSettleDelay
         ) { [weak self] in
-            guard let self else { return }
+            guard WindowRescue.hasPermission, let self else { return }
 
             // The same two ordinary explanations as everywhere else: it quit, or
             // it is still coming up. Neither is a thing to tell someone about,
@@ -391,49 +389,19 @@ enum AppReopen {
     /// forward, and ask once more.
     @discardableResult
     static func askByName(_ name: String) -> Bool {
-        guard let app = NSWorkspace.shared.runningApplications.first(where: {
+        guard WindowRescue.hasPermission,
+              let app = NSWorkspace.shared.runningApplications.first(where: {
             $0.localizedName == name
         }) else { return false }
         WindowRescue.bringToFront(pid: app.processIdentifier)
-        if ask(app) { return true }
-        return askForNewDocument(app)
-    }
-
-    /// Asks a document-based app to make a new, empty document.
-    ///
-    /// ## Why this is a last resort, not a normal repair
-    ///
-    /// This creates a REAL document. In TextEdit that means an untitled file that
-    /// later asks "do you want to keep this?" when the person quits — a dialog
-    /// about something they never created. Leaving debris in someone's app to fix
-    /// a window bug is a worse outcome than the bug.
-    ///
-    /// So it is only used when the polite request has already failed, and only
-    /// for apps where a blank document is genuinely harmless. Apps that treat a
-    /// new document as a side effect worth confirming are excluded.
-    @discardableResult
-    static func askForNewDocument(_ app: NSRunningApplication) -> Bool {
-        guard let name = app.localizedName else { return false }
-
-        // Apps where a stray untitled document is a nuisance rather than a
-        // rescue: they prompt to save it, so the person ends up dealing with a
-        // file they never made. Better to explain the problem than create one.
-        let leavesDebris: Set<String> = [
-            "TextEdit", "Pages", "Numbers", "Keynote", "Preview",
-            "Script Editor", "CotEditor", "BBEdit", "Xcode"
-        ]
-        guard !leavesDebris.contains(name) else { return false }
-
-        let script = "tell application \"\(name)\" to make new document"
-        var err: NSDictionary?
-        NSAppleScript(source: script)?.executeAndReturnError(&err)
-        return err == nil
+        return ask(app)
     }
 
     /// Sends the standard reopen Apple event. Returns whether it was accepted;
     /// the app may still choose to ignore it.
     @discardableResult
     static func ask(_ app: NSRunningApplication) -> Bool {
+        guard WindowRescue.hasPermission else { return false }
         // Address the target by process id, which the Apple event system
         // accepts directly.
         var pid = app.processIdentifier

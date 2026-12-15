@@ -14,6 +14,9 @@ final class OpenProblems {
         let seenAt: Date
     }
 
+    typealias Observation = (appName: String, kind: Usability.Problem.Kind,
+                             since: Date, rechecked: Bool)
+
     private var seenByPID: [pid_t: Seen] = [:]
     private var lastKindByPID: [pid_t: Usability.Problem.Kind] = [:]
 
@@ -31,15 +34,16 @@ final class OpenProblems {
     }
 
     /// Re-asks every open question and drops what is genuinely gone.
-    /// Returns what is still true, oldest first, so the panel is stable.
-    func stillTrue() -> [(appName: String, kind: Usability.Problem.Kind,
-                          since: Date)] {
+    /// Keep the explicitly selected app first. Otherwise keep the oldest first.
+    func stillTrue(preferredPID: pid_t? = nil) -> [Observation] {
         let ordered = seenByPID.values.sorted {
+            if ($0.pid == preferredPID) != ($1.pid == preferredPID) {
+                return $0.pid == preferredPID
+            }
             if $0.seenAt != $1.seenAt { return $0.seenAt < $1.seenAt }
             return $0.pid < $1.pid
         }
-        var answer: [(appName: String, kind: Usability.Problem.Kind,
-                      since: Date)] = []
+        var answer: [Observation] = []
 
         for seen in ordered {
             guard let app = NSRunningApplication(processIdentifier: seen.pid) else {
@@ -78,9 +82,9 @@ final class OpenProblems {
                                                    seenAt: since)
                     }
                     lastKindByPID[seen.pid] = problem.kind
-                    answer.append((seen.appName, problem.kind, since))
+                    answer.append((seen.appName, problem.kind, since, rechecked: true))
                 } else if let last = lastKindByPID[seen.pid] {
-                    answer.append((seen.appName, last, seen.seenAt))
+                    answer.append((seen.appName, last, seen.seenAt, rechecked: false))
                 }
             }
         }

@@ -68,11 +68,13 @@ that has wandered off.
 
 **A "Missing an app?" choice** for cases the automatic check cannot prove.
 It opens a list inside the panel on one click. The list shows running apps,
-then asks macOS to bring the chosen app forward. If no
-window exists, it asks the app to open one and checks again. It says when a
+then asks macOS to bring the chosen app forward. If no window exists, Unstray
+sends the standard reopen request and checks again. A frozen app gets the
+Force Quit steps and a button to open Activity Monitor. It says when a
 window exists but may be in another set of windows; it does not claim to see
 what is visible to the person.
-For a named app, it may move one window to the center of the current screen.
+For a named app, preserve usable placement after raising it. Center a window
+only if the app remains covered. Keep a full-height window inside the usable screen.
 This handles a window covered by a floating panel.
 
 **Checks the active app automatically.** After an app comes forward, unstray
@@ -84,6 +86,10 @@ point inside its window before acting. An automatic warning clears if the app
 becomes reachable later. The named-app choice stays available as a fallback.
 An active screenshot selection pauses automatic covered-window repair. Failed
 Accessibility hit tests leave visibility unknown and do not move a window.
+
+Without Accessibility permission, Unstray checks the three Mac settings.
+It stops automatically bringing other apps forward or asking for a window.
+A pending recovery checks permission again before it continues.
 
 **Explains, every time.** Never "window off-screen at -12000,12485". Instead:
 "Your Notes are still open — they just moved to where your other monitor used

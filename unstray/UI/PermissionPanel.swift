@@ -1,19 +1,6 @@
 import SwiftUI
 
-/// Asked once, before macOS shows its own frightening dialog.
-///
-/// ## Why this screen exists
-///
-/// The system's dialog says the app wants to "control your computer". To
-/// someone who has not used a computer much, that sounds like handing over the
-/// keys — and the honest reaction is to press No.
-///
-/// So we go first, and we say the small true thing instead of the big scary
-/// one: to move something back onto your screen, an app has to be allowed to
-/// move things. That is the whole of it. We say what we will do, we say what we
-/// will never do, and only then do we let macOS ask.
-///
-/// The list of promises is not decoration. It is the part that earns the Yes.
+/// Explains window control before macOS asks for permission.
 struct PermissionPanel: View {
     let onGrant: () -> Void
     let onLater: () -> Void
@@ -23,49 +10,29 @@ struct PermissionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
 
-            // The diagram in its "reaching out" state: one shape being brought
-            // home. Shows what the permission is *for* before we ask for it.
             ScreenDiagram(strayCount: 2, tint: D.attention)
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(D.attention)
-                        .frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
-                    Text("One thing first")
-                        .font(D.label(11))
-                        .tracking(1.1)
-                        .foregroundStyle(D.attention)
-                }
-
-                Text("I need your permission\nto move things.")
+                Text("Let Unstray move windows")
                     .font(D.display(21))
                     .foregroundStyle(D.ink)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
 
                 Text("""
-                To pull something back onto your screen, I have to be allowed to \
-                move it. Your Mac will ask you about this in a moment.
+                Unstray checks where your windows are. With this permission, it can \
+                bring an app forward or move a lost window back on its own.
 
-                The wording it uses sounds much bigger than what I actually do:
+                The recovery log stays on this Mac. You can turn this permission off \
+                under Accessibility in System Settings.
                 """)
                     .font(D.body(13.5))
                     .foregroundStyle(D.inkSoft)
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            // What we do, and what we never do. Concrete beats reassuring.
-            VStack(alignment: .leading, spacing: 7) {
-                Promise(good: true,  text: "Move things back where you can see them")
-                Promise(good: true,  text: "Bring an app to the front when you ask")
-                Promise(good: false, text: "Never read what is on your screen")
-                Promise(good: false, text: "Never type, click, or send anything")
-            }
-            .padding(.leading, 1)
 
             HStack(spacing: 11) {
                 Button("Give permission", action: onGrant)
@@ -85,37 +52,7 @@ struct PermissionPanel: View {
     }
 }
 
-/// One line of "here is what I will and will not do".
-///
-/// The two kinds are told apart by shape as well as colour, so the difference
-/// survives colour blindness and a dimmed screen.
-private struct Promise: View {
-    let good: Bool
-    let text: String
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: good ? "arrow.right" : "xmark")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(good ? D.calm : D.inkSoft)
-                .frame(width: 13, height: 13)
-                .background(
-                    Circle().fill((good ? D.calm : D.inkSoft).opacity(0.14))
-                )
-            Text(text)
-                .font(D.body(13))
-                // Both kinds use inkSoft: these four lines are what earn the
-                // Yes, so neither the promises nor the "never" lines may be the
-                // faintest text on the screen.
-                .foregroundStyle(D.inkSoft)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-/// Shown after they press the button but before macOS answers, and whenever
-/// permission was refused. Tells them exactly where to go, in the order the
-/// buttons actually appear on screen.
+/// Gives the same next step whether the macOS prompt is open or dismissed.
 struct PermissionPendingPanel: View {
     let onRecheck: () -> Void
     let onOpenSettings: () -> Void
@@ -123,27 +60,16 @@ struct PermissionPendingPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 7) {
-                Circle().fill(D.attention).frame(width: 5, height: 5)
-                    .accessibilityHidden(true)
-                        .accessibilityHidden(true)
-                Text("Waiting for you")
-                    .font(D.label(11))
-                    .tracking(1.1)
-                    .foregroundStyle(D.attention)
-            }
-
-            Text("Your Mac is asking you\nthe question now.")
+            Text("Turn on unstray in Settings")
                 .font(D.display(20))
                 .foregroundStyle(D.ink)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
 
             Text("""
-            Look for a box that mentions unstray and press Open System Settings, \
-            then switch unstray on in the list.
-
-            If the box has already gone, I can take you straight there.
+            Open Accessibility under Privacy & Security in System Settings. \
+            Turn on unstray, then come back here.
             """)
                 .font(D.body(13.5))
                 .foregroundStyle(D.inkSoft)
@@ -151,9 +77,9 @@ struct PermissionPendingPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 11) {
-                Button("Take me there", action: onOpenSettings)
+                Button("Open Settings", action: onOpenSettings)
                     .buttonStyle(USButton(role: .primary, tint: D.attention))
-                Button("I have done it", action: onRecheck)
+                Button("Check again", action: onRecheck)
                     .buttonStyle(USButton(role: .quiet))
                 Button("Later", action: onDismiss)
                     .buttonStyle(USButton(role: .quiet))

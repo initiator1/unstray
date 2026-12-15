@@ -7,6 +7,13 @@ import Cocoa
 /// corner. Those systems look identical on one screen and disagree as soon as a
 /// screen sits above or below the primary one, so every conversion belongs here.
 enum ScreenSpace {
+    /// Center when the window fits. Anchor an oversized window at the usable
+    /// top left so its title bar stays within reach.
+    static func placeInside(_ size: CGSize, screen: CGRect) -> CGPoint {
+        CGPoint(x: screen.minX + max(0, screen.width - size.width) / 2,
+                y: screen.minY + max(0, screen.height - size.height) / 2)
+    }
+
 
     /// Converts between AppKit coordinates and the window coordinates that
     /// CGWindowList and the accessibility layer both use. Reflecting the same

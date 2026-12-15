@@ -80,11 +80,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ? pid : nil
         }
         emptyAppWatch.onCoveredEpisodeEnded = { [weak self] pid in
-            guard let self, self.model.clearAutomaticCoveredAlert(pid: pid) else { return }
+            guard let self else { return }
+            self.model.clearAutomaticCoveredAlert(pid: pid)
             if self.automaticCoveredPanelPID == pid {
                 self.automaticCoveredPanelPID = nil
-                if case .allWell = self.model.verdict {
-                    self.closePanel()
+                switch self.model.verdict {
+                case .allWell, .needsPermission: self.closePanel()
+                case .somethingWrong: break
                 }
             }
         }
@@ -509,6 +511,8 @@ final class VerdictModel: ObservableObject {
     @Published var selectedAppStatus: (headline: String, detail: String)?
     @Published var selectedAppNeedsAttention = false
     private var selectedAppPID: pid_t?
+    private var selectedAppCheckID: UUID?
+    private var preferredFrozenAppPID: pid_t?
     private var automaticCoveredPID: pid_t?
 
     /// True between asking for permission and being given it, so the panel can
@@ -545,6 +549,19 @@ final class VerdictModel: ObservableObject {
     }
 
     func recheck(reason: String? = nil) {
+        var findings = SettingsCheck.runAll()
+        var windowFindings: [Finding] = []
+        if WindowRescue.hasPermission {
+            if let stranded = WindowScan.check() { windowFindings.append(stranded) }
+            if let offEdge = WindowScan.checkOffTheEdge() { windowFindings.append(offEdge) }
+        }
+        let observations = OpenProblems.shared.stillTrue(preferredPID: preferredFrozenAppPID)
+        let permitted = WindowRescue.hasPermission
+        if permitted { findings.append(contentsOf: windowFindings) }
+        if !permitted {
+            selectedAppNeedsAttention = false
+            automaticCoveredPID = nil
+        }
         if selectedAppNeedsAttention,
            let pid = selectedAppPID,
            NSRunningApplication(processIdentifier: pid)?.isTerminated != false {
@@ -554,28 +571,20 @@ final class VerdictModel: ObservableObject {
         if !selectedAppNeedsAttention {
             selectedAppStatus = nil
             selectedAppPID = nil
+            selectedAppCheckID = nil
         }
-        let permitted = WindowRescue.hasPermission
         if permitted {
             awaitingPermission = false
             stopPolling()
         }
 
-        // Settings problems need no permission to find OR to fix — only moving
-        // things does. So always check them. Someone who said "not yet" must
-        // still be told their Mac blacked out their screens; going quiet would
-        // repeat the exact failure this app exists to correct.
-        var findings = SettingsCheck.runAll()
-        if permitted, let stranded = WindowScan.check() {
-            findings.append(stranded)
-        }
-        if permitted, let offEdge = WindowScan.checkOffTheEdge() {
-            findings.append(offEdge)
-        }
-        for (appName, kind, since) in OpenProblems.shared.stillTrue() {
+        for (appName, kind, since, rechecked) in observations {
+            let current = permitted && rechecked
+            guard current || kind == .notResponding else { continue }
             findings.append(WindowScan.unusable(appName: appName,
                                                 kind: kind,
-                                                since: since))
+                                                since: since,
+                                                canRecheck: current))
         }
 
         // Note that an update happened, so the panel can mention the timing.
@@ -637,12 +646,15 @@ final class VerdictModel: ObservableObject {
     /// Gives watcher evidence to the one function that owns the verdict.
     func noteUnusable(appName: String, pid: pid_t, problem: Usability.Problem) {
         automaticCoveredPID = nil
-        selectedAppNeedsAttention = false
+        if selectedAppCheckID == nil {
+            selectedAppNeedsAttention = false
+        }
         OpenProblems.shared.record(appName: appName, pid: pid, problem: problem)
         recheck()
     }
 
     func noteStillCovered(appName: String, pid: pid_t) {
+        guard selectedAppCheckID == nil else { return }
         automaticCoveredPID = pid
         selectedAppPID = pid
         selectedAppStatus = ("I still can't show \(appName).",
@@ -652,18 +664,18 @@ final class VerdictModel: ObservableObject {
 
     /// An automatic warning describes the current covered episode. It expires
     /// when the app is reachable again or the person moves to another app.
-    @discardableResult
-    func clearAutomaticCoveredAlert(pid: pid_t) -> Bool {
-        guard automaticCoveredPID == pid else { return false }
+    func clearAutomaticCoveredAlert(pid: pid_t) {
+        guard automaticCoveredPID == pid else { return }
         automaticCoveredPID = nil
         selectedAppNeedsAttention = false
         recheck(reason: "covered app visible again")
-        return true
     }
 
     func acknowledgeSelectedAppFailure() {
-        guard selectedAppNeedsAttention else { return }
+        guard selectedAppNeedsAttention || preferredFrozenAppPID != nil else { return }
         automaticCoveredPID = nil
+        selectedAppCheckID = nil
+        preferredFrozenAppPID = nil
         selectedAppNeedsAttention = false
         recheck(reason: "covered app acknowledged")
     }
@@ -679,6 +691,8 @@ final class VerdictModel: ObservableObject {
     /// The person named the app they cannot see. Use the same targeted rescue
     /// as the hotkey, even when a repeated Dock click caused no activation event.
     func findSelectedApp(pid: pid_t) {
+        selectedAppCheckID = nil
+        preferredFrozenAppPID = nil
         automaticCoveredPID = nil
         selectedAppNeedsAttention = false
         selectedAppPID = pid
@@ -696,45 +710,88 @@ final class VerdictModel: ObservableObject {
 
         let name = app.localizedName ?? "That app"
         let gathered = WindowRescue.gather(pid: pid)
-        let centered = WindowRescue.centerChosenWindow(pid: pid)
-        let moved = gathered || centered
-        RepairLog.write(event: "selected_app", detail: ["movedWindow": moved])
-
-        // A reopen request can take effect after it returns. Keep the named app
-        // in view until that second check; an accepted event is not a window.
-        if case .nothingToShow? = Usability.problem(for: app) {
-            let asked = AppReopen.ask(app)
-            selectedAppStatus = ("Looking for \(name)…",
-                                 asked ? "I asked it to open a window." : "I could not ask it to open a window.")
-            DispatchQueue.main.asyncAfter(deadline: .now() + EmptyAppWatch.repairSettleDelay) { [weak self] in
-                guard let self else { return }
-                self.finishSelectedAppCheck(app, name: name, asked: asked, moved: moved)
+        let check = SelectedAppCheck(app: app, name: name, moved: gathered)
+        selectedAppCheckID = check.id
+        // Gathering raises the app. Give the window server time to reflect the
+        // new order before interpreting a remaining cover as a reason to move.
+        if WindowOcclusion.coveredWindow(pid: pid) != nil {
+            selectedAppNeedsAttention = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + EmptyAppWatch.raiseSettleDelay) { [weak self] in
+                guard let self, self.selectedAppCheckID == check.id, self.selectedAppPID == pid else { return }
+                var settled = check
+                if !app.isTerminated, EmptyAppWatch.frontPID == pid,
+                   WindowRescue.centerChosenWindow(pid: pid) {
+                    settled.moved = true
+                }
+                self.completeSelection(settled)
             }
-            return
+        } else {
+            completeSelection(check)
         }
-        finishSelectedAppCheck(app, name: name, asked: false, moved: moved)
     }
 
-    private func finishSelectedAppCheck(_ app: NSRunningApplication, name: String,
-                                        asked: Bool, moved: Bool) {
-        guard selectedAppPID == app.processIdentifier else { return }
+    private func completeSelection(_ check: SelectedAppCheck) {
+        RepairLog.write(event: "selected_app", detail: ["movedWindow": check.moved])
+        finishSelectedAppCheck(check)
+    }
+
+    private struct SelectedAppCheck {
+        let id = UUID()
+        let app: NSRunningApplication
+        let name: String
+        var moved: Bool
+        var reopenAccepted: Bool?
+        var confirmingFreeze = false
+    }
+
+    private func checkSelectedAppAgain(_ check: SelectedAppCheck) {
+        selectedAppCheckID = check.id
+        selectedAppNeedsAttention = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + EmptyAppWatch.repairSettleDelay) { [weak self] in
+            self?.finishSelectedAppCheck(check)
+        }
+    }
+
+    private func finishSelectedAppCheck(_ pending: SelectedAppCheck) {
+        var check = pending
+        let app = check.app
+        let name = check.name
+        guard selectedAppCheckID == check.id, selectedAppPID == app.processIdentifier else { return }
+        selectedAppCheckID = nil
+        selectedAppNeedsAttention = false
         guard !app.isTerminated else {
             selectedAppStatus = ("\(name) has closed.", "Open it and choose it again here.")
             return
         }
+        guard WindowRescue.hasPermission else {
+            recheck(reason: "selected app needs permission")
+            return
+        }
         if let problem = Usability.problem(for: app) {
             switch problem {
-            case .nothingToShow where !asked:
+            case .nothingToShow where check.reopenAccepted == nil:
+                // The request can return before the app opens a window.
+                let asked = AppReopen.ask(app)
+                check.reopenAccepted = asked
+                selectedAppStatus = ("Looking for \(name)…",
+                                     asked ? "I asked it to open a window." : "I could not ask it to open a window.")
+                checkSelectedAppAgain(check)
+                return
+            case .nothingToShow where check.reopenAccepted == false:
                 selectedAppStatus = ("I still can't show \(name).",
                                      "I could not ask it to show a window. Try the app's Window menu in the bar at the top.")
                 selectedAppNeedsAttention = true
                 return
-            case .notResponding:
-                selectedAppStatus = ("\(name) is not answering yet.",
-                                     "Give it a moment, then choose it again here.")
-                selectedAppNeedsAttention = true
+            case .notResponding where !check.confirmingFreeze:
+                selectedAppStatus = ("\(name) is taking a moment.",
+                                     "I'll check again in a second.")
+                check.confirmingFreeze = true
+                checkSelectedAppAgain(check)
                 return
             default:
+                if problem.kind == .notResponding {
+                    preferredFrozenAppPID = app.processIdentifier
+                }
                 OpenProblems.shared.record(appName: name, pid: app.processIdentifier,
                                            problem: problem)
                 recheck(reason: "selected app still missing")
@@ -746,7 +803,7 @@ final class VerdictModel: ObservableObject {
         if WindowOcclusion.coveredWindow(pid: app.processIdentifier) != nil {
             noteStillCovered(appName: name, pid: app.processIdentifier)
         } else {
-            selectedAppStatus = moved
+            selectedAppStatus = check.moved
                 ? ("I moved \(name) back onto a screen.", "Can you see it now?")
                 : ("\(name) has an open window.",
                    "I tried to bring it forward. If it is still missing, it may be in another set of windows.")
